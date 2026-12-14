@@ -20,6 +20,7 @@ import {
   buildFilteredCsv,
   triggerFileDownload,
 } from '../utils/exportHelpers';
+import { calculateCookiePrice, formatCurrencyTwd } from '../utils/pricing';
 
 interface OrderListSectionProps {
   allOrders: CookieOrder[];
@@ -66,11 +67,16 @@ export const OrderListSection: React.FC<OrderListSectionProps> = ({
   const subtotal = useMemo(() => {
     return filteredOrders.reduce(
       (acc, o) => {
+        const price = calculateCookiePrice(o.totalPacks);
         acc.chocolate += o.chocolate;
         acc.cranberry += o.cranberry;
         acc.mixed += o.mixed;
         acc.totalPacks += o.totalPacks;
-        if (o.isPickedUp) acc.pickedUpCount += 1;
+        acc.totalAmount += price;
+        if (o.isPickedUp) {
+          acc.pickedUpCount += 1;
+          acc.collectedAmount += price;
+        }
         return acc;
       },
       {
@@ -79,6 +85,8 @@ export const OrderListSection: React.FC<OrderListSectionProps> = ({
         mixed: 0,
         totalPacks: 0,
         pickedUpCount: 0,
+        totalAmount: 0,
+        collectedAmount: 0,
       }
     );
   }, [filteredOrders]);
@@ -320,6 +328,13 @@ export const OrderListSection: React.FC<OrderListSectionProps> = ({
           <span>
             合計 <strong className="font-mono text-neutral-950">{subtotal.totalPacks}</strong> 包
           </span>
+          <span aria-hidden="true" className="text-neutral-300">·</span>
+          <span>
+            應收 <strong className="font-mono text-neutral-950">{formatCurrencyTwd(subtotal.totalAmount)}</strong>
+            <span className="text-neutral-500 ml-1">
+              （已收 {formatCurrencyTwd(subtotal.collectedAmount)}）
+            </span>
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 font-mono text-neutral-700">
@@ -348,13 +363,14 @@ export const OrderListSection: React.FC<OrderListSectionProps> = ({
               <th className="py-2.5 px-3 text-right whitespace-nowrap">蔓越莓</th>
               <th className="py-2.5 px-3 text-right whitespace-nowrap">混合</th>
               <th className="py-2.5 px-3 text-right whitespace-nowrap">合計</th>
+              <th className="py-2.5 px-3 text-right whitespace-nowrap">金額</th>
               <th className="py-2.5 px-3 text-left min-w-[200px]">備註與調整</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-neutral-100 tabular-nums">
             {filteredOrders.length === 0 ? (
               <tr>
-                <td colSpan={9} className="py-12 text-center text-sm text-neutral-500">
+                <td colSpan={10} className="py-12 text-center text-sm text-neutral-500">
                   沒有符合目前篩選條件的訂單
                   {hasActiveFilter && (
                     <button
@@ -455,6 +471,13 @@ export const OrderListSection: React.FC<OrderListSectionProps> = ({
                         <td className="py-2.5 px-3 text-right font-mono font-semibold text-neutral-900">
                           {editDraft.chocolate + editDraft.cranberry + editDraft.mixed}
                         </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-xs font-semibold text-neutral-900">
+                          {formatCurrencyTwd(
+                            calculateCookiePrice(
+                              editDraft.chocolate + editDraft.cranberry + editDraft.mixed
+                            )
+                          )}
+                        </td>
                       </>
                     ) : (
                       <>
@@ -484,6 +507,10 @@ export const OrderListSection: React.FC<OrderListSectionProps> = ({
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono text-sm font-semibold text-neutral-900">
                           {order.totalPacks}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-xs font-semibold text-neutral-900 whitespace-nowrap">
+                          {formatCurrencyTwd(calculateCookiePrice(order.totalPacks))}
+                          {order.needsConfirmation ? '+' : ''}
                         </td>
                       </>
                     )}

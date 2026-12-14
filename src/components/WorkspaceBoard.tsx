@@ -13,6 +13,7 @@ import {
   FLAVOR_META,
   FlavorKey,
 } from '../types/order';
+import { calculateCookiePrice, formatCurrencyTwd } from '../utils/pricing';
 
 interface WorkspaceBoardProps {
   allOrders: CookieOrder[];
@@ -185,9 +186,13 @@ export const WorkspaceBoard: React.FC<WorkspaceBoardProps> = ({
           </div>
 
           <div className="text-right shrink-0 font-mono tabular-nums">
-            <span className="text-sm font-bold text-neutral-900">
+            <div className="text-sm font-bold text-neutral-900">
               {order.totalPacks} 包
-            </span>
+            </div>
+            <div className="text-xs font-semibold text-[#9F1239]">
+              {formatCurrencyTwd(calculateCookiePrice(order.totalPacks))}
+              {order.needsConfirmation ? '+' : ''}
+            </div>
           </div>
         </div>
 
@@ -530,6 +535,10 @@ export const WorkspaceBoard: React.FC<WorkspaceBoardProps> = ({
             slotGroups.map((group) => {
               const chocPieces = group.chocolate * 8 + group.mixed * 4;
               const cranPieces = group.cranberry * 8 + group.mixed * 4;
+              const groupAmount = group.orders.reduce(
+                (sum, o) => sum + calculateCookiePrice(o.totalPacks),
+                0
+              );
 
               return (
                 <section
@@ -544,7 +553,7 @@ export const WorkspaceBoard: React.FC<WorkspaceBoardProps> = ({
                         <span>{group.slotLabel}</span>
                       </div>
                       <div className="text-xs text-neutral-500 font-mono tabular-nums mt-0.5">
-                        {group.orders.length} 筆訂單 · 共 {group.totalPacks} 包（巧 {group.chocolate} / 蔓 {group.cranberry} / 混 {group.mixed} ｜ 烘烤 巧 {chocPieces} 片・蔓 {cranPieces} 片）
+                        {group.orders.length} 筆訂單 · 共 {group.totalPacks} 包 · 應收 {formatCurrencyTwd(groupAmount)}（巧 {group.chocolate} / 蔓 {group.cranberry} / 混 {group.mixed} ｜ 烘烤 巧 {chocPieces} 片・蔓 {cranPieces} 片）
                       </div>
                     </div>
 

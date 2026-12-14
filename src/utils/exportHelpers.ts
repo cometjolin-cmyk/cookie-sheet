@@ -1,4 +1,5 @@
 import { CookieOrder, DashboardFilters, FLAVOR_META } from '../types/order';
+import { calculateCookiePrice } from './pricing';
 
 function escapeCsvCell(value: string | number): string {
   const str = String(value ?? '');
@@ -20,6 +21,7 @@ export function buildFilteredCsv(orders: CookieOrder[]): string {
     '紅酒蔓越莓（包）',
     '綜合混合（包）',
     '總包數',
+    '應收金額（元）',
     '備註／待確認',
     '填單時間',
   ];
@@ -39,6 +41,7 @@ export function buildFilteredCsv(orders: CookieOrder[]): string {
         o.cranberry,
         o.mixed,
         o.totalPacks,
+        calculateCookiePrice(o.totalPacks),
         o.note,
         o.timestamp,
       ]
@@ -54,9 +57,10 @@ export function buildFilteredCsv(orders: CookieOrder[]): string {
       acc.cranberry += o.cranberry;
       acc.mixed += o.mixed;
       acc.total += o.totalPacks;
+      acc.amount += calculateCookiePrice(o.totalPacks);
       return acc;
     },
-    { chocolate: 0, cranberry: 0, mixed: 0, total: 0 }
+    { chocolate: 0, cranberry: 0, mixed: 0, total: 0, amount: 0 }
   );
 
   lines.push(
@@ -71,6 +75,7 @@ export function buildFilteredCsv(orders: CookieOrder[]): string {
       totals.cranberry,
       totals.mixed,
       totals.total,
+      totals.amount,
       `巧克力 ${totals.chocolate * 8 + totals.mixed * 4} 片 / 蔓越莓 ${totals.cranberry * 8 + totals.mixed * 4} 片`,
       '',
     ]
@@ -88,10 +93,11 @@ export function buildCopySummaryText(orders: CookieOrder[], filters: DashboardFi
       acc.cranberry += o.cranberry;
       acc.mixed += o.mixed;
       acc.total += o.totalPacks;
+      acc.amount += calculateCookiePrice(o.totalPacks);
       if (o.isPickedUp) acc.pickedUp += 1;
       return acc;
     },
-    { chocolate: 0, cranberry: 0, mixed: 0, total: 0, pickedUp: 0 }
+    { chocolate: 0, cranberry: 0, mixed: 0, total: 0, amount: 0, pickedUp: 0 }
   );
 
   const filterParts: string[] = [];
@@ -106,7 +112,7 @@ export function buildCopySummaryText(orders: CookieOrder[], filters: DashboardFi
       ? `【餅乾面交名單｜${filterParts.join(' / ')}】`
       : '【餅乾面交名單｜全部訂單】';
 
-  const summaryLine = `共 ${orders.length} 筆（已面交 ${totals.pickedUp}）｜總計 ${totals.total} 包（巧克力 ${totals.chocolate}、蔓越莓 ${totals.cranberry}、混合 ${totals.mixed}）`;
+  const summaryLine = `共 ${orders.length} 筆（已面交 ${totals.pickedUp}）｜總計 ${totals.total} 包・應收 $${totals.amount}（巧克力 ${totals.chocolate}、蔓越莓 ${totals.cranberry}、混合 ${totals.mixed}）`;
 
   const rowLines = orders.map((o, idx) => {
     const items: string[] = [];
@@ -114,8 +120,9 @@ export function buildCopySummaryText(orders: CookieOrder[], filters: DashboardFi
     if (o.cranberry > 0) items.push(`蔓${o.cranberry}`);
     if (o.mixed > 0) items.push(`混${o.mixed}${o.needsConfirmation ? '(6+待確認)' : ''}`);
     const statusMark = o.isPickedUp ? '[已面交]' : '[未面交]';
+    const price = calculateCookiePrice(o.totalPacks);
     const notePart = o.note ? `｜備註：${o.note}` : '';
-    return `${idx + 1}. ${statusMark} ${o.name}｜${o.dateKey} ${o.location}｜${items.join(' + ')}（共${o.totalPacks}包）${notePart}`;
+    return `${idx + 1}. ${statusMark} ${o.name}｜${o.dateKey} ${o.location}｜${items.join(' + ')}（共${o.totalPacks}包・$${price}）${notePart}`;
   });
 
   return [headerLine, summaryLine, '---', ...rowLines].join('\n');
@@ -308,6 +315,7 @@ export function buildStandaloneHtml(orders: CookieOrder[], rawCsv: string): stri
             <th class="num">蔓越莓</th>
             <th class="num">混合</th>
             <th class="num">合計</th>
+            <th class="num">金額</th>
             <th>備註</th>
           </tr>
         </thead>
@@ -333,6 +341,7 @@ export function buildStandaloneHtml(orders: CookieOrder[], rawCsv: string): stri
 <script>
 const BOOTSTRAP = ${embeddedData};
 const STORAGE_KEY = 'cookie_dashboard_standalone_v1';
+const calcPrice = p => Math.floor((p||0)/2)*105 + ((p||0)%2)*70;
 let orders = BOOTSTRAP.orders;
 let state = { date: 'all', location: 'all', flavor: 'all', status: 'all', search: '' };
 
@@ -401,10 +410,11 @@ function render() {
   });
 
   const allStats = orders.reduce((a, o) => {
-    a.packs += o.totalPacks; a.choc += o.chocolate; a.cran += o.cranberry; a.mix += o.mixed;
-    if (o.isPickedUp) a.done++;
+    const amt = calcPrice(o.totalPacks);
+    a.packs += o.totalPacks; a.choc += o.chocolate; a.cran += o.cranberry; a.mix += o.mixed; a.amount += amt;
+    if (o.isPickedUp) { a.done++; a.collected += amt; }
     return a;
-  }, { packs: 0, choc: 0, cran: 0, mix: 0, done: 0 });
+  }, { packs: 0, choc: 0, cran: 0, mix: 0, done: 0, amount: 0, collected: 0 });
 
   const invLimit = 20;
   const invRows = [
@@ -427,7 +437,7 @@ function render() {
 
   document.getElementById('kpiGrid').innerHTML =
     '<div class="card"><div class="kpi-label">有效訂單總數</div><div class="kpi-val">' + orders.length + ' 筆</div><div class="kpi-sub">已面交 ' + allStats.done + ' 筆 / 未面交 ' + (orders.length - allStats.done) + ' 筆</div></div>' +
-    '<div class="card"><div class="kpi-label">總預購包數</div><div class="kpi-val">' + allStats.packs + ' 包</div><div class="kpi-sub">總限量 60 包 · 剩 ' + Math.max(0, 60 - allStats.packs) + ' 包</div></div>' +
+    '<div class="card"><div class="kpi-label">總預購包數與應收</div><div class="kpi-val">' + allStats.packs + ' 包 · $' + allStats.amount + '</div><div class="kpi-sub">已收 $' + allStats.collected + ' / 待收 $' + (allStats.amount - allStats.collected) + '</div></div>' +
     '<div class="card"><div class="kpi-label">各口味剩餘包數（每種限量 20 包）</div>' + invRows + '</div>';
 
   // Bar Chart
@@ -515,16 +525,17 @@ function render() {
 
   // Subtotal & Table
   const fStats = filtered.reduce((a,o)=>{
-    a.choc+=o.chocolate; a.cran+=o.cranberry; a.mix+=o.mixed; a.packs+=o.totalPacks;
-    if (o.isPickedUp) a.done++;
+    const amt = calcPrice(o.totalPacks);
+    a.choc+=o.chocolate; a.cran+=o.cranberry; a.mix+=o.mixed; a.packs+=o.totalPacks; a.amount+=amt;
+    if (o.isPickedUp) { a.done++; a.collected+=amt; }
     return a;
-  }, {choc:0,cran:0,mix:0,packs:0,done:0});
+  }, {choc:0,cran:0,mix:0,packs:0,done:0,amount:0,collected:0});
   document.getElementById('subtotalBar').innerHTML =
-    '<div><strong>篩選小計：</strong>'+filtered.length+' 筆訂單（已面交 '+fStats.done+' 筆）｜共 <strong>'+fStats.packs+'</strong> 包</div>' +
+    '<div><strong>篩選小計：</strong>'+filtered.length+' 筆訂單（已面交 '+fStats.done+' 筆）｜共 <strong>'+fStats.packs+'</strong> 包 · 應收 <strong>$'+fStats.amount+'</strong>（已收 $'+fStats.collected+'）</div>' +
     '<div style="font-family:monospace;font-size:12px;">巧克力 '+fStats.choc+' 包 · 蔓越莓 '+fStats.cran+' 包 · 混合 '+fStats.mix+' 包</div>';
 
   document.getElementById('ordersBody').innerHTML = filtered.length === 0
-    ? '<tr><td colspan="9" style="text-align:center;padding:28px;color:#6B7280;">沒有符合目前篩選條件的訂單</td></tr>'
+    ? '<tr><td colspan="10" style="text-align:center;padding:28px;color:#6B7280;">沒有符合目前篩選條件的訂單</td></tr>'
     : filtered.map(o => '<tr>' +
       '<td><button class="status-btn '+(o.isPickedUp?'done':'')+'" onclick="togglePickup(\\''+o.id.replace(/'/g,"\\\\'")+'\\')">'+(o.isPickedUp?'已面交':'未面交')+'</button></td>' +
       '<td style="white-space:nowrap;">'+o.dateKey+'</td>' +
@@ -534,13 +545,14 @@ function render() {
       '<td class="num">'+(o.cranberry||'—')+'</td>' +
       '<td class="num">'+(o.mixed||'—')+'</td>' +
       '<td class="num"><strong>'+o.totalPacks+'</strong></td>' +
+      '<td class="num"><strong>$'+calcPrice(o.totalPacks)+'</strong></td>' +
       '<td>'+(o.needsConfirmation?'<span class="warn">'+o.note+'</span>':(o.note||'<span style="color:#D1D5DB">—</span>'))+'</td>' +
     '</tr>').join('');
 }
 
 function copyFiltered() {
   const f = getFiltered();
-  const text = f.map((o,i) => (i+1)+'. ['+(o.isPickedUp?'已面交':'未面交')+'] '+o.name+' | '+o.dateKey+' '+o.location+' | 巧'+o.chocolate+' 蔓'+o.cranberry+' 混'+o.mixed+' (共'+o.totalPacks+'包)'+(o.note?' | '+o.note:'')).join('\\n');
+  const text = f.map((o,i) => (i+1)+'. ['+(o.isPickedUp?'已面交':'未面交')+'] '+o.name+' | '+o.dateKey+' '+o.location+' | 巧'+o.chocolate+' 蔓'+o.cranberry+' 混'+o.mixed+' (共'+o.totalPacks+'包・$'+calcPrice(o.totalPacks)+')'+(o.note?' | '+o.note:'')).join('\\n');
   navigator.clipboard.writeText(text).then(() => {
     const btn = document.querySelector('button[onclick="copyFiltered()"]');
     if (btn) { const orig = btn.textContent; btn.textContent = '已複製 ' + f.length + ' 筆'; setTimeout(() => { btn.textContent = orig; }, 1800); }
@@ -549,8 +561,8 @@ function copyFiltered() {
 
 function exportCsv() {
   const f = getFiltered();
-  const rows = [['面交狀態','面交日期','時段地點','姓名','聯絡方式','巧克力','蔓越莓','混合','總包數','備註']];
-  f.forEach(o => rows.push([o.isPickedUp?'已面交':'未面交',o.dateKey,o.slotLabel,o.name,o.contact,o.chocolate,o.cranberry,o.mixed,o.totalPacks,o.note]));
+  const rows = [['面交狀態','面交日期','時段地點','姓名','聯絡方式','巧克力','蔓越莓','混合','總包數','應收金額','備註']];
+  f.forEach(o => rows.push([o.isPickedUp?'已面交':'未面交',o.dateKey,o.slotLabel,o.name,o.contact,o.chocolate,o.cranberry,o.mixed,o.totalPacks,calcPrice(o.totalPacks),o.note]));
   const csv = '\\uFEFF' + rows.map(r => r.map(c => '"'+String(c).replace(/"/g,'""')+'"').join(',')).join('\\r\\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8;'}));

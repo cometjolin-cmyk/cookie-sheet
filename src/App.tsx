@@ -21,6 +21,7 @@ import {
 import { parseCookieOrdersCsv } from './utils/csvParser';
 import { parseCodeLibraryTsv } from './utils/codeParser';
 import { buildStandaloneHtml, triggerFileDownload } from './utils/exportHelpers';
+import { calculateCookiePrice, formatCurrencyTwd } from './utils/pricing';
 import {
   clearAccessToken,
   getAccessToken,
@@ -46,10 +47,11 @@ import { WorkspaceBoard } from './components/WorkspaceBoard';
 import { CodeLibraryBoard } from './components/CodeLibraryBoard';
 import { ConfirmSheetSyncModal } from './components/ConfirmSheetSyncModal';
 
-const STORAGE_CSV_KEY = 'cookie_dashboard_csv_v1';
+const STORAGE_CSV_KEY = 'cookie_dashboard_custom_csv_v2';
 const STORAGE_OVERRIDES_KEY = 'cookie_dashboard_overrides_v2';
 const STORAGE_CODES_KEY = 'cookie_dashboard_codes_v1';
 const STORAGE_SHEET_PREFS_KEY = 'cookie_dashboard_sheet_prefs_v2';
+const STORAGE_FORM_URL_KEY = 'cookie_dashboard_form_url_v1';
 
 type ActiveView = 'overview' | 'workspace' | 'codes';
 
@@ -105,6 +107,14 @@ function loadSavedSheetPrefs(): {
   return { sheetInput: '' };
 }
 
+function loadSavedFormUrl(): string {
+  try {
+    return localStorage.getItem(STORAGE_FORM_URL_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
 export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>('overview');
   const [rawCsv, setRawCsv] = useState<string>(loadInitialCsv);
@@ -117,6 +127,7 @@ export default function App() {
   const [hasToken, setHasToken] = useState(false);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [savedPrefs, setSavedPrefs] = useState(loadSavedSheetPrefs);
+  const [savedFormUrl, setSavedFormUrl] = useState(loadSavedFormUrl);
   const [sheetConnection, setSheetConnection] = useState<SheetConnectionInfo | null>(null);
   const [sheetOrders, setSheetOrders] = useState<CookieOrder[] | null>(null);
   const [sheetCodes, setSheetCodes] = useState<PromoCodeEntry[] | null>(null);
@@ -154,14 +165,6 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_CSV_KEY, rawCsv);
-    } catch {
-      // ignore
-    }
-  }, [rawCsv]);
-
-  useEffect(() => {
-    try {
       localStorage.setItem(STORAGE_OVERRIDES_KEY, JSON.stringify(overrides));
     } catch {
       // ignore
@@ -175,6 +178,19 @@ export default function App() {
       // ignore
     }
   }, [localCodes]);
+
+  const handleSaveFormUrl = useCallback((url: string) => {
+    setSavedFormUrl(url);
+    try {
+      if (url) {
+        localStorage.setItem(STORAGE_FORM_URL_KEY, url);
+      } else {
+        localStorage.removeItem(STORAGE_FORM_URL_KEY);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setSyncToast(msg);
@@ -429,12 +445,17 @@ export default function App() {
   const globalSummary = useMemo(() => {
     return orders.reduce(
       (acc, o) => {
+        const price = calculateCookiePrice(o.totalPacks);
         acc.totalOrders += 1;
-        if (o.isPickedUp) acc.pickedUp += 1;
+        if (o.isPickedUp) {
+          acc.pickedUp += 1;
+          acc.collectedAmount += price;
+        }
         acc.chocolate += o.chocolate;
         acc.cranberry += o.cranberry;
         acc.mixed += o.mixed;
         acc.totalPacks += o.totalPacks;
+        acc.totalAmount += price;
         if (o.needsConfirmation) acc.unconfirmedCount += 1;
         return acc;
       },
@@ -445,6 +466,8 @@ export default function App() {
         cranberry: 0,
         mixed: 0,
         totalPacks: 0,
+        totalAmount: 0,
+        collectedAmount: 0,
         unconfirmedCount: 0,
       }
     );
@@ -681,6 +704,11 @@ export default function App() {
     setSheetOrders(null);
     setSheetCodes(null);
     setRawCsv(csvText);
+    try {
+      localStorage.setItem(STORAGE_CSV_KEY, csvText);
+    } catch {
+      // ignore
+    }
     setFilters({
       date: 'all',
       location: 'all',
@@ -695,6 +723,11 @@ export default function App() {
     setSheetOrders(null);
     setSheetCodes(null);
     setRawCsv(DEFAULT_COOKIE_CSV);
+    try {
+      localStorage.removeItem(STORAGE_CSV_KEY);
+    } catch {
+      // ignore
+    }
     setOverrides({ pickedUpIds: {}, customQuantities: {}, customNotes: {} });
     setFilters({
       date: 'all',
@@ -794,6 +827,7 @@ export default function App() {
           autoRefreshEnabled={autoRefreshEnabled}
           syncError={sheetError}
           savedSheetInput={savedPrefs.sheetInput}
+          savedFormUrl={savedFormUrl}
           onGoogleLogin={handleGoogleLogin}
           onLogout={handleLogout}
           onConnectSheet={(url) => connectAndLoadSheet(url)}
@@ -802,6 +836,7 @@ export default function App() {
           onToggleAutoRefresh={() => setAutoRefreshEnabled((v) => !v)}
           onRefreshFromSheet={handleRefreshFromSheet}
           onDisconnectSheet={handleDisconnectSheet}
+          onSaveFormUrl={handleSaveFormUrl}
         />
 
         {/* Workspace Context Header & View Switcher */}
@@ -898,13 +933,17 @@ export default function App() {
 
                 <div className="bg-white border border-neutral-200 rounded-xl p-4 sm:p-5 flex flex-col justify-between">
                   <div>
-                    <div className="text-xs font-medium text-neutral-500">總預購包數</div>
+                    <div className="text-xs font-medium text-neutral-500">總預購包數與應收</div>
                     <div className="text-3xl font-bold text-neutral-900 font-mono mt-2">
                       {globalSummary.totalPacks} 包
                     </div>
+                    <div className="text-sm font-semibold text-neutral-800 font-mono mt-1">
+                      應收 {formatCurrencyTwd(globalSummary.totalAmount)}
+                    </div>
                   </div>
                   <div className="text-xs text-neutral-500 mt-3 pt-3 border-t border-neutral-100">
-                    總限量 60 包 · 剩 {Math.max(0, 60 - globalSummary.totalPacks)} 包
+                    已收 {formatCurrencyTwd(globalSummary.collectedAmount)} · 剩{' '}
+                    {Math.max(0, 60 - globalSummary.totalPacks)} 包可訂
                   </div>
                 </div>
               </div>
