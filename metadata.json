@@ -1,0 +1,6 @@
+{
+  "name": "餅乾訂單儀表板",
+  "description": "聖誕公益手作餅乾預購自動化統計、備料分析圖表、時段熱力圖與多維度篩選管理儀表板。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
