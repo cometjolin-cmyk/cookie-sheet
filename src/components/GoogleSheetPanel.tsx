@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   ClipboardList,
+  Copy,
   ExternalLink,
   FileSpreadsheet,
   Link2,
@@ -9,10 +10,18 @@ import {
   Pencil,
   RefreshCw,
   Unlink,
+  Upload,
 } from 'lucide-react';
 import { User } from 'firebase/auth';
+import { FIREBASE_PROJECT_ID } from '../lib/googleAuth';
 import { SheetConnectionInfo } from '../types/order';
 import { GoogleSignInButton } from './GoogleSignInButton';
+
+export interface PublicSheetConnectionInfo {
+  url: string;
+  spreadsheetUrl: string;
+  lastSyncedAt: string;
+}
 
 interface GoogleSheetPanelProps {
   user: User | null;
@@ -24,6 +33,9 @@ interface GoogleSheetPanelProps {
   syncError: string | null;
   savedSheetInput: string;
   savedFormUrl: string;
+  publicSheetInfo: PublicSheetConnectionInfo | null;
+  isFetchingPublicSheet: boolean;
+  publicSheetError: string | null;
   onGoogleLogin: () => void;
   onLogout: () => void;
   onConnectSheet: (urlOrId: string) => void;
@@ -33,6 +45,9 @@ interface GoogleSheetPanelProps {
   onRefreshFromSheet: () => void;
   onDisconnectSheet: () => void;
   onSaveFormUrl: (url: string) => void;
+  onOpenManualImport?: () => void;
+  onFetchPublicSheet: (url: string) => void;
+  onClearPublicSheet: () => void;
 }
 
 function getSafeExternalUrl(raw: string): string | null {
@@ -59,6 +74,9 @@ export const GoogleSheetPanel: React.FC<GoogleSheetPanelProps> = ({
   syncError,
   savedSheetInput,
   savedFormUrl,
+  publicSheetInfo,
+  isFetchingPublicSheet,
+  publicSheetError,
   onGoogleLogin,
   onLogout,
   onConnectSheet,
@@ -68,18 +86,32 @@ export const GoogleSheetPanel: React.FC<GoogleSheetPanelProps> = ({
   onRefreshFromSheet,
   onDisconnectSheet,
   onSaveFormUrl,
+  onOpenManualImport,
+  onFetchPublicSheet,
+  onClearPublicSheet,
 }) => {
   const [sheetInput, setSheetInput] = useState(savedSheetInput);
+  const [publicUrlInput, setPublicUrlInput] = useState(publicSheetInfo?.url || '');
   const [formInput, setFormInput] = useState(savedFormUrl);
   const [isEditingFormUrl, setIsEditingFormUrl] = useState(!savedFormUrl);
   const [formUrlError, setFormUrlError] = useState<string | null>(null);
+  const [copiedDomain, setCopiedDomain] = useState(false);
 
   useEffect(() => {
     setFormInput(savedFormUrl);
     if (savedFormUrl) setIsEditingFormUrl(false);
   }, [savedFormUrl]);
 
+  useEffect(() => {
+    if (publicSheetInfo?.url) {
+      setPublicUrlInput(publicSheetInfo.url);
+    }
+  }, [publicSheetInfo?.url]);
+
   const safeFormUrl = getSafeExternalUrl(savedFormUrl);
+  const safePublicSheetLink = publicSheetInfo
+    ? getSafeExternalUrl(publicSheetInfo.spreadsheetUrl)
+    : null;
 
   const activeOrderTabMeta = connection?.availableTabs.find(
     (t) => t.title === connection.sheetTitle
@@ -90,10 +122,17 @@ export const GoogleSheetPanel: React.FC<GoogleSheetPanelProps> = ({
       )}/edit${activeOrderTabMeta ? `#gid=${activeOrderTabMeta.sheetId}` : ''}`
     : null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmitOAuthSheet = (e: React.FormEvent) => {
     e.preventDefault();
     if (!sheetInput.trim()) return;
     onConnectSheet(sheetInput.trim());
+  };
+
+  const handleSubmitPublicUrl = (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetUrl = publicUrlInput.trim() || publicSheetInfo?.url || '';
+    if (!targetUrl) return;
+    onFetchPublicSheet(targetUrl);
   };
 
   const handleSaveForm = (e: React.FormEvent) => {
@@ -115,6 +154,8 @@ export const GoogleSheetPanel: React.FC<GoogleSheetPanelProps> = ({
     setIsEditingFormUrl(false);
   };
 
+  const isConnectedViaEither = Boolean((connection && hasToken) || publicSheetInfo);
+
   return (
     <section
       id="sheet-sync"
@@ -125,7 +166,7 @@ export const GoogleSheetPanel: React.FC<GoogleSheetPanelProps> = ({
         <div className="flex items-start gap-3 min-w-0">
           <div
             className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 ${
-              connection && hasToken
+              isConnectedViaEither
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
                 : 'bg-neutral-50 border-neutral-200 text-neutral-600'
             }`}
@@ -134,23 +175,23 @@ export const GoogleSheetPanel: React.FC<GoogleSheetPanelProps> = ({
           </div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-neutral-900">
-              <span>Google Sheets 雙向同步</span>
+              <span>Google 試算表同步與更新</span>
               <span aria-hidden="true" className="text-neutral-300">·</span>
               {connection && hasToken ? (
                 <span className="text-xs font-medium text-emerald-700">
-                  已連線：{connection.spreadsheetTitle}（每 30 秒自動更新）
+                  已連線雙向同步：{connection.spreadsheetTitle}
+                </span>
+              ) : publicSheetInfo ? (
+                <span className="text-xs font-medium text-emerald-700">
+                  已綁定試算表連結（支援按「立即更新」與每 30 秒自動抓取）
                 </span>
               ) : hasToken ? (
                 <span className="text-xs font-medium text-neutral-600">
-                  已登入 Google，請於右側貼入試算表網址即可開啟自動更新
-                </span>
-              ) : savedSheetInput ? (
-                <span className="text-xs font-medium text-amber-700">
-                  已記住試算表連結，登入 Google 帳號後立即恢復每 30 秒自動更新
+                  已登入 Google，請於右側貼入試算表網址連線
                 </span>
               ) : (
                 <span className="text-xs font-normal text-neutral-500">
-                  目前為離線資料（連線 Google 試算表後即可每 30 秒自動抓取新表單回覆）
+                  下方可直接貼上試算表網址按「更新」，免設定登入即可抓最新資料
                 </span>
               )}
             </div>
@@ -161,14 +202,17 @@ export const GoogleSheetPanel: React.FC<GoogleSheetPanelProps> = ({
                   {user && <span aria-hidden="true">·</span>}
                   <span>訂單分頁：{connection.sheetTitle}</span>
                   <span aria-hidden="true">·</span>
-                  <span>
-                    代碼分頁：{connection.codeTabTitle || '未指定（本機）'}
-                  </span>
+                  <span>代碼分頁：{connection.codeTabTitle || '未指定（本機）'}</span>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono tabular-nums">
                     上次更新 {connection.lastSyncedAt}
                   </span>
                 </>
+              )}
+              {!connection && publicSheetInfo && (
+                <span className="font-mono tabular-nums">
+                  上次從連結更新：{publicSheetInfo.lastSyncedAt}
+                </span>
               )}
             </div>
           </div>
@@ -177,11 +221,23 @@ export const GoogleSheetPanel: React.FC<GoogleSheetPanelProps> = ({
         {/* Right: Auth or Sheet Controls */}
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           {!hasToken ? (
-            <GoogleSignInButton
-              onClick={onGoogleLogin}
-              disabled={isLoggingIn}
-              label={isLoggingIn ? '登入中...' : '使用 Google 帳號登入'}
-            />
+            <>
+              {onOpenManualImport && (
+                <button
+                  type="button"
+                  onClick={onOpenManualImport}
+                  className="inline-flex items-center gap-1.5 h-10 px-3.5 text-xs font-semibold text-neutral-800 bg-white border border-neutral-300 rounded-lg hover:bg-neutral-50 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Upload className="w-3.5 h-3.5 text-neutral-600" />
+                  <span>貼上表格／CSV</span>
+                </button>
+              )}
+              <GoogleSignInButton
+                onClick={onGoogleLogin}
+                disabled={isLoggingIn}
+                label={isLoggingIn ? '登入中...' : 'Google 登入（雙向寫回）'}
+              />
+            </>
           ) : (
             <>
               {connection ? (
@@ -272,12 +328,15 @@ export const GoogleSheetPanel: React.FC<GoogleSheetPanelProps> = ({
                   </button>
                 </>
               ) : (
-                <form onSubmit={handleSubmit} className="flex flex-wrap items-center gap-2">
+                <form
+                  onSubmit={handleSubmitOAuthSheet}
+                  className="flex flex-wrap items-center gap-2"
+                >
                   <input
                     type="text"
                     value={sheetInput}
                     onChange={(e) => setSheetInput(e.target.value)}
-                    placeholder="貼上 Google 試算表網址或 ID..."
+                    placeholder="貼上 Google 試算表網址或 ID（雙向寫回）..."
                     className="h-9 w-64 sm:w-80 px-3 text-xs bg-white border border-neutral-200 rounded-lg text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:border-neutral-900"
                   />
                   <button
@@ -309,12 +368,84 @@ export const GoogleSheetPanel: React.FC<GoogleSheetPanelProps> = ({
         </div>
       </div>
 
+      {/* Paste Link -> Click Update Bar (works without OAuth if sheet is shared as link-viewable) */}
       {!connection && (
-        <div className="px-3.5 py-2.5 rounded-lg bg-neutral-50 border border-neutral-200/80 text-xs text-neutral-600 flex flex-wrap items-center gap-x-4 gap-y-1.5">
-          <span className="font-semibold text-neutral-800">開啟自動更新 3 步驟：</span>
-          <span>1. Google 表單「回覆」→ 點「連結至試算表」並複製試算表網址</span>
-          <span>2. 點右上角登入 Google（勾選試算表存取權限）</span>
-          <span>3. 貼上試算表網址連線，之後每 30 秒自動抓取新回覆並雙向寫回</span>
+        <div className="pt-3 border-t border-neutral-100 space-y-2">
+          <form
+            onSubmit={handleSubmitPublicUrl}
+            className="flex flex-wrap items-center justify-between gap-2.5"
+          >
+            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
+              <span className="text-xs font-semibold text-neutral-800 whitespace-nowrap">
+                貼上試算表連結更新：
+              </span>
+              <input
+                type="text"
+                value={publicUrlInput}
+                onChange={(e) => setPublicUrlInput(e.target.value)}
+                placeholder="貼上 Google 試算表網址（需開啟「知道連結的任何人 → 檢視者」）"
+                className="h-9 flex-1 min-w-[220px] px-3 text-xs bg-white border border-neutral-300 rounded-lg text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:border-neutral-900"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="submit"
+                disabled={isFetchingPublicSheet || !publicUrlInput.trim()}
+                className="inline-flex items-center gap-1.5 h-9 px-4 text-xs font-semibold text-white bg-neutral-900 rounded-lg hover:bg-neutral-800 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+              >
+                {isFetchingPublicSheet ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5" />
+                )}
+                <span>{publicSheetInfo ? '立即更新資料' : '抓入試算表更新'}</span>
+              </button>
+
+              {publicSheetInfo && (
+                <>
+                  {safePublicSheetLink && (
+                    <a
+                      href={safePublicSheetLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 h-9 px-2.5 text-xs font-medium text-neutral-700 bg-white border border-neutral-200 rounded-lg hover:bg-neutral-50 whitespace-nowrap"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5 text-neutral-500" />
+                      <span>開啟試算表</span>
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onToggleAutoRefresh}
+                    className={`h-9 px-2.5 text-xs font-medium rounded-lg border cursor-pointer whitespace-nowrap ${
+                      autoRefreshEnabled
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : 'bg-white border-neutral-200 text-neutral-600 hover:bg-neutral-50'
+                    }`}
+                  >
+                    {autoRefreshEnabled ? '自動：開（30秒）' : '自動：關'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPublicUrlInput('');
+                      onClearPublicSheet();
+                    }}
+                    className="h-9 px-2.5 text-xs font-medium text-neutral-500 hover:text-neutral-800 hover:bg-neutral-100 rounded-lg cursor-pointer whitespace-nowrap"
+                  >
+                    清除連結
+                  </button>
+                </>
+              )}
+            </div>
+          </form>
+
+          {publicSheetError && (
+            <div className="px-3.5 py-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800">
+              {publicSheetError}
+            </div>
+          )}
         </div>
       )}
 
@@ -403,23 +534,69 @@ export const GoogleSheetPanel: React.FC<GoogleSheetPanelProps> = ({
         )}
       </div>
 
-      {formUrlError && (
-        <div className="text-xs text-rose-700">{formUrlError}</div>
-      )}
+      {formUrlError && <div className="text-xs text-rose-700">{formUrlError}</div>}
 
-      {syncError && (
-        <div className="px-3.5 py-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex flex-wrap items-center justify-between gap-3">
-          <span>{syncError}</span>
-          <button
-            type="button"
-            onClick={onGoogleLogin}
-            disabled={isLoggingIn}
-            className="px-3 py-1.5 text-xs font-semibold text-white bg-rose-700 hover:bg-rose-800 rounded-md cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
-          >
-            {isLoggingIn ? '授權中...' : '重新授權試算表權限'}
-          </button>
-        </div>
-      )}
+      {syncError &&
+        (() => {
+          const isUnauthorizedDomain = /unauthorized-domain|已授權網域/i.test(syncError);
+          const currentHostname =
+            typeof window !== 'undefined' ? window.location.hostname : '';
+          const firebaseAuthSettingsUrl = `https://console.firebase.google.com/project/${encodeURIComponent(
+            FIREBASE_PROJECT_ID
+          )}/authentication/settings`;
+
+          return (
+            <div className="px-3.5 py-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <div>{syncError}</div>
+                {isUnauthorizedDomain && currentHostname && (
+                  <div className="font-mono text-[11px] text-rose-900 break-all">
+                    需加入的網域：{currentHostname}
+                  </div>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {isUnauthorizedDomain && currentHostname && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(currentHostname);
+                        setCopiedDomain(true);
+                        setTimeout(() => setCopiedDomain(false), 1800);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-rose-900 bg-white border border-rose-300 hover:bg-rose-100 rounded-md cursor-pointer whitespace-nowrap"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>{copiedDomain ? '已複製網域' : '複製目前網域'}</span>
+                    </button>
+                    <a
+                      href={firebaseAuthSettingsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-rose-900 bg-white border border-rose-300 hover:bg-rose-100 rounded-md whitespace-nowrap"
+                    >
+                      <span>前往 Firebase 新增網域</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={onGoogleLogin}
+                  disabled={isLoggingIn}
+                  className="px-3 py-1.5 text-xs font-semibold text-white bg-rose-700 hover:bg-rose-800 rounded-md cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
+                >
+                  {isLoggingIn
+                    ? '授權中...'
+                    : isUnauthorizedDomain
+                    ? '設定好後重新登入'
+                    : '重新授權試算表權限'}
+                </button>
+              </div>
+            </div>
+          );
+        })()}
     </section>
   );
 };

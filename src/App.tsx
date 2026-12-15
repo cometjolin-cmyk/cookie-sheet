@@ -36,13 +36,17 @@ import {
   fetchSheetWorkspaceData,
   fetchSpreadsheetMetadata,
 } from './services/googleSheets';
+import { fetchPublicSheetCsv } from './services/publicSheet';
 import { DailyPrepBarChart } from './components/DailyPrepBarChart';
 import { FlavorDonutChart } from './components/FlavorDonutChart';
 import { FlavorInventoryBarChart } from './components/FlavorInventoryBarChart';
 import { SlotHeatmap } from './components/SlotHeatmap';
 import { OrderListSection } from './components/OrderListSection';
 import { ImportCsvModal } from './components/ImportCsvModal';
-import { GoogleSheetPanel } from './components/GoogleSheetPanel';
+import {
+  GoogleSheetPanel,
+  PublicSheetConnectionInfo,
+} from './components/GoogleSheetPanel';
 import { WorkspaceBoard } from './components/WorkspaceBoard';
 import { CodeLibraryBoard } from './components/CodeLibraryBoard';
 import { ConfirmSheetSyncModal } from './components/ConfirmSheetSyncModal';
@@ -52,6 +56,7 @@ const STORAGE_OVERRIDES_KEY = 'cookie_dashboard_overrides_v2';
 const STORAGE_CODES_KEY = 'cookie_dashboard_codes_v1';
 const STORAGE_SHEET_PREFS_KEY = 'cookie_dashboard_sheet_prefs_v2';
 const STORAGE_FORM_URL_KEY = 'cookie_dashboard_form_url_v1';
+const STORAGE_PUBLIC_SHEET_KEY = 'cookie_dashboard_public_sheet_v1';
 
 type ActiveView = 'overview' | 'workspace' | 'codes';
 
@@ -115,6 +120,21 @@ function loadSavedFormUrl(): string {
   }
 }
 
+function loadSavedPublicSheetInfo(): PublicSheetConnectionInfo | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_PUBLIC_SHEET_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.url === 'string' && parsed.url.trim()) {
+        return parsed;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
 export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>('overview');
   const [rawCsv, setRawCsv] = useState<string>(loadInitialCsv);
@@ -134,6 +154,11 @@ export default function App() {
   const [isSyncingSheet, setIsSyncingSheet] = useState(false);
   const [autoRefreshEnabled, setAutoRefreshEnabled] = useState(true);
   const [sheetError, setSheetError] = useState<string | null>(null);
+  const [publicSheetInfo, setPublicSheetInfo] = useState<PublicSheetConnectionInfo | null>(
+    loadSavedPublicSheetInfo
+  );
+  const [isFetchingPublicSheet, setIsFetchingPublicSheet] = useState(false);
+  const [publicSheetError, setPublicSheetError] = useState<string | null>(null);
   const [syncToast, setSyncToast] = useState<string | null>(null);
 
   // Pending write-back confirmation state (MANDATORY before mutating Google Sheet)
@@ -316,6 +341,95 @@ export default function App() {
     isWritingSheet,
     isSyncingSheet,
     connectAndLoadSheet,
+  ]);
+
+  const handleFetchPublicSheet = useCallback(
+    async (url: string, options?: { silent?: boolean }) => {
+      const trimmed = url.trim();
+      if (!trimmed) return;
+
+      setIsFetchingPublicSheet(true);
+      if (!options?.silent) setPublicSheetError(null);
+
+      try {
+        const res = await fetchPublicSheetCsv(trimmed);
+        const parsed = parseCookieOrdersCsv(res.csvText);
+        if (parsed.length === 0) {
+          throw new Error(
+            '已讀取試算表內容，但找不到有效訂單列，請確認該分頁為「表單回應」且第一列包含欄位標題。'
+          );
+        }
+
+        const nowLabel = new Date().toLocaleTimeString('zh-TW', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        });
+        const nextInfo: PublicSheetConnectionInfo = {
+          url: trimmed,
+          spreadsheetUrl: res.spreadsheetUrl,
+          lastSyncedAt: nowLabel,
+        };
+
+        setRawCsv(res.csvText);
+        try {
+          localStorage.setItem(STORAGE_CSV_KEY, res.csvText);
+          localStorage.setItem(STORAGE_PUBLIC_SHEET_KEY, JSON.stringify(nextInfo));
+        } catch {
+          // ignore
+        }
+        setPublicSheetInfo(nextInfo);
+        setPublicSheetError(null);
+
+        if (!options?.silent) {
+          showToast(`已從試算表連結更新 ${parsed.length} 筆訂單`);
+        }
+      } catch (err) {
+        if (!options?.silent) {
+          setPublicSheetError(
+            err instanceof Error ? err.message : '抓取試算表連結失敗'
+          );
+        }
+      } finally {
+        setIsFetchingPublicSheet(false);
+      }
+    },
+    [showToast]
+  );
+
+  const handleClearPublicSheet = useCallback(() => {
+    setPublicSheetInfo(null);
+    setPublicSheetError(null);
+    try {
+      localStorage.removeItem(STORAGE_PUBLIC_SHEET_KEY);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Optional 30s auto-refresh + window focus refresh when public sheet link is bound
+  useEffect(() => {
+    if (sheetConnection || !publicSheetInfo?.url || !autoRefreshEnabled) return;
+
+    const runSilentFetch = () => {
+      if (isFetchingPublicSheet) return;
+      handleFetchPublicSheet(publicSheetInfo.url, { silent: true });
+    };
+
+    const timer = window.setInterval(runSilentFetch, 30000);
+    const onFocus = () => runSilentFetch();
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [
+    sheetConnection,
+    publicSheetInfo?.url,
+    autoRefreshEnabled,
+    isFetchingPublicSheet,
+    handleFetchPublicSheet,
   ]);
 
   const handleGoogleLogin = async () => {
@@ -709,6 +823,8 @@ export default function App() {
     } catch {
       // ignore
     }
+    const count = parseCookieOrdersCsv(csvText).length;
+    showToast(`已手動更新 ${count} 筆訂單資料`);
     setFilters({
       date: 'all',
       location: 'all',
@@ -799,7 +915,7 @@ export default function App() {
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-neutral-900 rounded-lg hover:bg-neutral-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" />
-              <span>匯入 CSV</span>
+              <span>手動更新資料</span>
             </button>
           </div>
         </div>
@@ -828,6 +944,9 @@ export default function App() {
           syncError={sheetError}
           savedSheetInput={savedPrefs.sheetInput}
           savedFormUrl={savedFormUrl}
+          publicSheetInfo={publicSheetInfo}
+          isFetchingPublicSheet={isFetchingPublicSheet}
+          publicSheetError={publicSheetError}
           onGoogleLogin={handleGoogleLogin}
           onLogout={handleLogout}
           onConnectSheet={(url) => connectAndLoadSheet(url)}
@@ -837,6 +956,9 @@ export default function App() {
           onRefreshFromSheet={handleRefreshFromSheet}
           onDisconnectSheet={handleDisconnectSheet}
           onSaveFormUrl={handleSaveFormUrl}
+          onOpenManualImport={() => setIsImportOpen(true)}
+          onFetchPublicSheet={(url) => handleFetchPublicSheet(url)}
+          onClearPublicSheet={handleClearPublicSheet}
         />
 
         {/* Workspace Context Header & View Switcher */}
@@ -850,6 +972,8 @@ export default function App() {
                 <span>
                   {sheetConnection
                     ? `資料來源：${sheetConnection.spreadsheetTitle}（${sheetConnection.sheetTitle}）`
+                    : publicSheetInfo
+                    ? `資料來源：已綁定 Google 試算表連結（${publicSheetInfo.lastSyncedAt} 更新）`
                     : '資料來源：本機真實試算表'}
                 </span>
                 {globalSummary.unconfirmedCount > 0 && (

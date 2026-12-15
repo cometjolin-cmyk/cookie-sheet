@@ -10,6 +10,25 @@ import firebaseConfig from '../../firebase-applet-config.json';
 
 export const SHEETS_SCOPES = ['https://www.googleapis.com/auth/spreadsheets'] as const;
 
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
+
+export class UnauthorizedDomainError extends Error {
+  hostname: string;
+  consoleUrl: string;
+
+  constructor(hostname: string) {
+    const consoleUrl = `https://console.firebase.google.com/project/${encodeURIComponent(
+      firebaseConfig.projectId
+    )}/authentication/settings`;
+    super(
+      `目前網域「${hostname}」尚未加入 Firebase（${firebaseConfig.projectId}）的已授權網域（auth/unauthorized-domain）。請將此網域加入 Firebase Authentication → Settings → Authorized domains 後再登入。`
+    );
+    this.name = 'UnauthorizedDomainError';
+    this.hostname = hostname;
+    this.consoleUrl = consoleUrl;
+  }
+}
+
 export class InsufficientScopeError extends Error {
   constructor(
     message = 'Google 授權未包含試算表讀寫權限。請點選「重新授權試算表權限」，並在 Google 登入彈窗中勾選「查看、編輯、建立及刪除您的所有 Google 試算表」核取方塊後再按繼續。'
@@ -92,6 +111,21 @@ export const googleSignIn = async (): Promise<{
 
     cachedAccessToken = credential.accessToken;
     return { user: result.user, accessToken: cachedAccessToken };
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code || '';
+    const msg = (err as { message?: string })?.message || '';
+    if (code === 'auth/unauthorized-domain' || /unauthorized-domain/i.test(msg)) {
+      const hostname =
+        typeof window !== 'undefined' ? window.location.hostname : '目前網址';
+      throw new UnauthorizedDomainError(hostname);
+    }
+    if (code === 'auth/popup-blocked') {
+      throw new Error('登入彈窗被瀏覽器封鎖，請允許彈出式視窗後再重試。');
+    }
+    if (code === 'auth/popup-closed-by-user') {
+      throw new Error('已關閉 Google 登入視窗，若需同步試算表請再點一次登入。');
+    }
+    throw err;
   } finally {
     isSigningIn = false;
   }

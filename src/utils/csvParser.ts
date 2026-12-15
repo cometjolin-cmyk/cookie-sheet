@@ -1,11 +1,41 @@
 import { CookieOrder, LocationKey, SheetColumnMap } from '../types/order';
 
+function detectDelimiter(cleanedText: string): ',' | '\t' {
+  let inQuotes = false;
+  let commaCount = 0;
+  let tabCount = 0;
+  for (let i = 0; i < cleanedText.length; i++) {
+    const ch = cleanedText[i];
+    const next = cleanedText[i + 1];
+    if (inQuotes) {
+      if (ch === '"' && next === '"') {
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      }
+    } else {
+      if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ',') {
+        commaCount++;
+      } else if (ch === '\t') {
+        tabCount++;
+      } else if (ch === '\n' || ch === '\r') {
+        break;
+      }
+    }
+  }
+  return tabCount > commaCount ? '\t' : ',';
+}
+
 /**
- * Parses RFC 4180 CSV text supporting multi-line quoted headers/cells and escaped quotes.
+ * Parses RFC 4180 CSV or tab-separated (TSV from Google Sheets copy-paste) text
+ * supporting multi-line quoted headers/cells and escaped quotes.
  * Preserves row positions (including blank rows) so row indices match spreadsheet row numbers.
  */
 export function parseRawCsvRows(csvText: string): string[][] {
   const cleaned = csvText.replace(/^\uFEFF/, '');
+  const delimiter = detectDelimiter(cleaned);
   const rows: string[][] = [];
   let currentRow: string[] = [];
   let currentField = '';
@@ -27,7 +57,7 @@ export function parseRawCsvRows(csvText: string): string[][] {
     } else {
       if (ch === '"') {
         inQuotes = true;
-      } else if (ch === ',') {
+      } else if (ch === delimiter) {
         currentRow.push(currentField);
         currentField = '';
       } else if (ch === '\r' && next === '\n') {
