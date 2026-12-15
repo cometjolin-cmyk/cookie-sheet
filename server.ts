@@ -18,6 +18,7 @@ function isAllowedRedirectHost(hostname: string): boolean {
 
 function buildSafeGoogleSheetCsvUrl(rawInput: string): {
   csvUrl: string;
+  fallbackCsvUrl: string | null;
   spreadsheetUrl: string;
   spreadsheetId: string | null;
 } | { error: string } {
@@ -30,6 +31,7 @@ function buildSafeGoogleSheetCsvUrl(rawInput: string): {
   if (/^[a-zA-Z0-9-_]{15,120}$/.test(trimmed)) {
     return {
       csvUrl: `https://docs.google.com/spreadsheets/d/${trimmed}/export?format=csv`,
+      fallbackCsvUrl: `https://docs.google.com/spreadsheets/d/${trimmed}/gviz/tq?tqx=out:csv`,
       spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${trimmed}/edit`,
       spreadsheetId: trimmed,
     };
@@ -46,7 +48,7 @@ function buildSafeGoogleSheetCsvUrl(rawInput: string): {
     return { error: '基於安全限制，僅支援 https://docs.google.com/spreadsheets/... 的試算表網址' };
   }
 
-  if (parsed.pathname.startsWith('/forms/')) {
+  if (parsed.pathname.includes('/forms/')) {
     return {
       error:
         '你貼的是 Google「表單」網址；抓取訂單請貼上對應的 Google「試算表」網址（在表單「回覆」分頁點右上角綠色試算表圖示就能開啟並複製）。',
@@ -63,23 +65,29 @@ function buildSafeGoogleSheetCsvUrl(rawInput: string): {
     if (hashMatch) gid = hashMatch[1];
   }
 
-  // Published-to-web URL: /spreadsheets/d/e/2PACX-.../pub...
-  const pubMatch = parsed.pathname.match(/^\/spreadsheets\/d\/e\/(2PACX-[a-zA-Z0-9-_]+)(?:\/|$)/);
+  // Published-to-web URL: /spreadsheets/(u/0/)?d/e/2PACX-.../pub...
+  const pubMatch = parsed.pathname.match(
+    /^\/spreadsheets\/(?:u\/\d+\/)?d\/e\/(2PACX-[a-zA-Z0-9-_]+)(?:\/|$)/
+  );
   if (pubMatch) {
     const pubId = pubMatch[1];
     return {
       csvUrl: `https://docs.google.com/spreadsheets/d/e/${pubId}/pub?output=csv${gid ? `&gid=${gid}` : ''}`,
+      fallbackCsvUrl: null,
       spreadsheetUrl: parsed.toString(),
       spreadsheetId: null,
     };
   }
 
-  // Standard Google Sheets URL: /spreadsheets/d/{id}/...
-  const sheetMatch = parsed.pathname.match(/^\/spreadsheets\/d\/([a-zA-Z0-9-_]{15,120})(?:\/|$)/);
+  // Standard Google Sheets URL: /spreadsheets/(u/0/)?d/{id}/...
+  const sheetMatch = parsed.pathname.match(
+    /^\/spreadsheets\/(?:u\/\d+\/)?d\/([a-zA-Z0-9-_]{15,120})(?:\/|$)/
+  );
   if (sheetMatch) {
     const spreadsheetId = sheetMatch[1];
     return {
       csvUrl: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/export?format=csv${gid ? `&gid=${gid}` : ''}`,
+      fallbackCsvUrl: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:csv${gid ? `&gid=${gid}` : ''}`,
       spreadsheetUrl: `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit${gid ? `#gid=${gid}` : ''}`,
       spreadsheetId,
     };
@@ -185,9 +193,24 @@ async function startServer() {
         spreadsheetUrl: built.spreadsheetUrl,
         spreadsheetId: built.spreadsheetId,
       });
-    } catch (err) {
+    } catch (primaryErr) {
+      if (built.fallbackCsvUrl) {
+        try {
+          const { csvText } = await fetchAllowlistedCsv(built.fallbackCsvUrl);
+          res.json({
+            csvText,
+            spreadsheetUrl: built.spreadsheetUrl,
+            spreadsheetId: built.spreadsheetId,
+          });
+          return;
+        } catch {
+          // fall through to primary error
+        }
+      }
       const message =
-        err instanceof Error ? err.message : '抓取試算表失敗，請確認連結與共用權限';
+        primaryErr instanceof Error
+          ? primaryErr.message
+          : '抓取試算表失敗，請確認連結與共用權限';
       res.status(422).json({ error: message });
     }
   });

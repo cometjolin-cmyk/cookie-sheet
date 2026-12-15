@@ -12,7 +12,7 @@ import { parseCookieOrdersRows } from '../utils/csvParser';
 export function extractSpreadsheetId(input: string): string | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
-  const urlMatch = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+  const urlMatch = trimmed.match(/\/spreadsheets\/(?:u\/\d+\/)?d\/([a-zA-Z0-9-_]+)/);
   if (urlMatch) return urlMatch[1];
   if (/^[a-zA-Z0-9-_]{15,}$/.test(trimmed)) return trimmed;
   return null;
